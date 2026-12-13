@@ -6,6 +6,7 @@ import pygame
 
 import config
 import deadlock as deadlock_module
+from gui import window_controls
 from gui.renderer import Renderer
 from gui.widgets import Button, Selector, draw_text
 from level_loader import Level, LevelError, list_levels, load_level
@@ -27,8 +28,14 @@ KEY_MOVES = {
 class GameWindow:
     def __init__(self, start_level: Optional[str] = None):
         pygame.init()
-        pygame.display.set_caption("Sokoban AI Solver")
-        self.screen = pygame.display.set_mode(config.WINDOW_SIZE, pygame.RESIZABLE)
+        pygame.display.set_caption(config.WINDOW_TITLE)
+        # Never open a window that is bigger than the screen, so the title bar stays reachable.
+        desk_w, desk_h = pygame.display.get_desktop_sizes()[0]
+        start_size = (max(config.MIN_SIZE[0], min(config.WINDOW_SIZE[0], desk_w - 40)),
+                      max(config.MIN_SIZE[1], min(config.WINDOW_SIZE[1], desk_h - 90)))
+        self.screen = pygame.display.set_mode(start_size, pygame.RESIZABLE)
+        window_controls.set_minimum_size(config.MIN_SIZE)
+        self.maximized = False
         self.clock = pygame.time.Clock()
         self.renderer = Renderer()
         self.running = True
@@ -80,6 +87,7 @@ class GameWindow:
         self.playback_buttons: List[Button] = []
         self.play_button: Optional[Button] = None
 
+        self.build_header()
         self.build_menu()
         self.build_panel()
         if start_level:
@@ -94,61 +102,98 @@ class GameWindow:
 
     def panel_rect(self):
         w, h = self.size()
-        return pygame.Rect(w - config.PANEL_WIDTH, 0, config.PANEL_WIDTH, h)
+        top = config.HEADER_HEIGHT
+        return pygame.Rect(w - config.PANEL_WIDTH, top, config.PANEL_WIDTH, h - top)
 
     def board_rect(self):
         w, h = self.size()
-        return pygame.Rect(0, 0, w - config.PANEL_WIDTH, h)
+        top = config.HEADER_HEIGHT
+        return pygame.Rect(16, top + 16, w - config.PANEL_WIDTH - 32, h - top - 100)
 
-    # Creates one button per level, grouped in three columns by tier.
+    # Window buttons (minimize, maximize, close) and the back button in the top bar.
+    def build_header(self):
+        w, _ = self.size()
+        height = config.HEADER_HEIGHT
+        self.minimize_rect = pygame.Rect(w - 156, 0, 52, height)
+        self.maximize_rect = pygame.Rect(w - 104, 0, 52, height)
+        self.close_rect = pygame.Rect(w - 52, 0, 52, height)
+        self.back_button = Button((w - 280, 10, 108, 32), "All levels", self.show_menu)
+
+    def show_menu(self):
+        self.cancel_search()
+        self.playing = False
+        self.mode = "menu"
+
+    def toggle_maximize(self):
+        maximize = not window_controls.is_maximized(self.maximized)
+        window_controls.set_maximized(maximize)
+        self.maximized = maximize
+
+    def relayout(self):
+        self.screen = pygame.display.get_surface()
+        self.build_header()
+        self.build_menu()
+        self.build_panel()
+
+    # Creates one card per level, grouped in three columns by tier.
     def build_menu(self):
         w, h = self.size()
-        column_w, gap, button_h, step = 310, 30, 42, 52
-        total = 3 * column_w + 2 * gap
-        x0 = (w - total) // 2
+        gap, spacing = 20, 8
+        column_w = min(350, (w - 48 - 2 * gap) // 3)
+        x0 = (w - 3 * column_w - 2 * gap) // 2
+        top = config.HEADER_HEIGHT + 126
+        grouped = [[(i, lv) for i, lv in enumerate(self.levels) if lv.tier == tier] for tier in config.TIERS]
+        rows = max([len(group) for group in grouped] + [1])
+        card_h = max(40, min(100, (h - 36 - top - spacing * (rows - 1)) // rows))
+        self.menu_columns = [(x0 + col * (column_w + gap), column_w) for col in range(3)]
         self.menu_buttons = []
-        number = 0
-        for col, tier in enumerate(config.TIERS):
-            tier_levels = [(i, lv) for i, lv in enumerate(self.levels) if lv.tier == tier]
-            for row, (index, level) in enumerate(tier_levels):
-                number = index + 1
-                boxes = level.num_boxes
-                label = f"{number}.  {boxes} box{'es' if boxes != 1 else ''}  ({level.rows}x{level.cols})"
-                rect = (x0 + col * (column_w + gap), 150 + row * step, column_w, button_h)
-                button = Button(rect, label, lambda i=index: self.start_level(i))
+        for (x, width), group in zip(self.menu_columns, grouped):
+            for row, (index, level) in enumerate(group):
+                rect = (x, top + row * (card_h + spacing), width, card_h)
+                button = Button(rect, f"Level {index + 1}", lambda i=index: self.start_level(i))
                 button.level_index = index
                 self.menu_buttons.append(button)
 
-    # Creates the selectors and buttons of the side panel.
+    # Creates the selectors and buttons of the side panel and the buttons under the board.
     def build_panel(self):
         panel = self.panel_rect()
-        x, width = panel.x + 18, panel.width - 36
+        x, y, width = panel.x + 18, panel.y, panel.width - 36
         old_algorithm = self.algorithm_selector.index if self.algorithm_selector else 0
         old_heuristic = self.heuristic_selector.index if self.heuristic_selector else 0
         old_speed = self.speed_selector.index if self.speed_selector else 2
         old_deadlock = self.deadlock_button.on if self.deadlock_button else True
         old_dead = self.dead_button.on if self.dead_button else False
 
-        self.algorithm_selector = Selector((x, 112, width, 32), "Algorithm", config.ALGORITHM_NAMES, old_algorithm,
-                                           self.on_algorithm_changed)
-        self.heuristic_selector = Selector((x, 150, width, 32), "Heuristic", config.HEURISTIC_NAMES, old_heuristic)
+        self.algorithm_selector = Selector((x, y + 82, width, 30), "Algorithm", config.ALGORITHM_NAMES,
+                                           old_algorithm, self.on_algorithm_changed)
+        self.heuristic_selector = Selector((x, y + 118, width, 30), "Heuristic", config.HEURISTIC_NAMES,
+                                           old_heuristic)
         half = (width - 8) // 2
-        self.deadlock_button = Button((x, 190, half, 34), "Deadlock: ON" if old_deadlock else "Deadlock: OFF",
+        self.deadlock_button = Button((x, y + 156, half, 32), "Deadlock: ON" if old_deadlock else "Deadlock: OFF",
                                       self.on_deadlock_toggle, toggle=True, on=old_deadlock)
-        self.dead_button = Button((x + half + 8, 190, half, 34), "Dead squares", self.on_dead_toggle,
+        self.dead_button = Button((x + half + 8, y + 156, half, 32), "Dead squares", self.on_dead_toggle,
                                   toggle=True, on=old_dead)
-        self.solve_button = Button((x, 234, width, 42), "Solve with AI", self.on_solve_pressed)
-        count = 5
+        self.solve_button = Button((x, y + 196, width, 40), "Solve with AI", self.on_solve_pressed, primary=True)
         gap = 6
-        bw = (width - gap * (count - 1)) // count
+        bw = (width - gap * 4) // 5
         labels = ["|<", "<", "Play", ">", ">|"]
         actions = [self.to_start, self.step_back, self.toggle_play, self.step_forward, self.to_end]
-        self.playback_buttons = []
-        for i, (label, action) in enumerate(zip(labels, actions)):
-            self.playback_buttons.append(Button((x + i * (bw + gap), 512, bw, 36), label, action))
+        self.playback_buttons = [Button((x + i * (bw + gap), y + 246, bw, 34), label, action)
+                                 for i, (label, action) in enumerate(zip(labels, actions))]
         self.play_button = self.playback_buttons[2]
-        self.speed_selector = Selector((x, 556, width, 30), "Speed", SPEED_LABELS, old_speed)
+        self.speed_selector = Selector((x, y + 288, width, 28), "Speed", SPEED_LABELS, old_speed)
+
+        board = self.board_rect()
+        tools = [("Undo", self.undo), ("Restart", self.restart), ("Previous level", lambda: self.change_level(-1)),
+                 ("Next level", lambda: self.change_level(1))]
+        left = board.centerx - (4 * 128 + 3 * 10) // 2
+        self.board_buttons = [Button((left + i * 138, board.bottom + 12, 128, 36), label, action)
+                              for i, (label, action) in enumerate(tools)]
         self.on_algorithm_changed()
+
+    def restart(self):
+        self.cancel_search()
+        self.reset_board()
 
     # ---------- level handling ----------
 
@@ -362,24 +407,40 @@ class GameWindow:
     def handle_event(self, event):
         if event.type == pygame.QUIT:
             self.running = False
-        elif event.type == pygame.VIDEORESIZE:
-            w, h = max(event.w, 940), max(event.h, 700)
-            self.screen = pygame.display.set_mode((w, h), pygame.RESIZABLE)
-            self.build_menu()
-            self.build_panel()
+        elif event.type in (pygame.VIDEORESIZE, pygame.WINDOWSIZECHANGED,
+                            pygame.WINDOWMAXIMIZED, pygame.WINDOWRESTORED):
+            if event.type == pygame.WINDOWMAXIMIZED:
+                self.maximized = True
+            elif event.type == pygame.WINDOWRESTORED:
+                self.maximized = False
+            self.relayout()
+        elif event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+            self.toggle_maximize()
+        elif self.handle_header_event(event):
+            return
         elif self.mode == "menu":
             self.handle_menu_event(event)
         else:
             self.handle_play_event(event)
 
+    def handle_header_event(self, event) -> bool:
+        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+            return False
+        if self.minimize_rect.collidepoint(event.pos):
+            window_controls.minimize()
+        elif self.maximize_rect.collidepoint(event.pos):
+            self.toggle_maximize()
+        elif self.close_rect.collidepoint(event.pos):
+            self.running = False
+        elif self.mode == "play" and self.back_button.handle_event(event):
+            pass
+        else:
+            return False
+        return True
+
     def handle_menu_event(self, event):
         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
             self.running = False
-        elif event.type == pygame.MOUSEMOTION:
-            self.hover_level = None
-            for button in self.menu_buttons:
-                if button.rect.collidepoint(event.pos):
-                    self.hover_level = button.level_index
         else:
             for button in self.menu_buttons:
                 if button.handle_event(event):
@@ -391,8 +452,7 @@ class GameWindow:
             if key in KEY_MOVES:
                 self.try_move(KEY_MOVES[key])
             elif key == pygame.K_r:
-                self.cancel_search()
-                self.reset_board()
+                self.restart()
             elif key in (pygame.K_u, pygame.K_BACKSPACE):
                 self.undo()
             elif key == pygame.K_n:
@@ -417,7 +477,7 @@ class GameWindow:
                     self.mode = "menu"
             return
         widgets = [self.algorithm_selector, self.heuristic_selector, self.deadlock_button, self.dead_button,
-                   self.solve_button, self.speed_selector] + self.playback_buttons
+                   self.solve_button, self.speed_selector] + self.playback_buttons + self.board_buttons
         for widget in widgets:
             if widget.handle_event(event):
                 return
@@ -442,38 +502,76 @@ class GameWindow:
             self.draw_menu()
         else:
             self.draw_play()
+        self.draw_header()
         pygame.display.flip()
+
+    def draw_header(self):
+        w, _ = self.size()
+        height = config.HEADER_HEIGHT
+        mouse = pygame.mouse.get_pos()
+        pygame.draw.rect(self.screen, C["header"], (0, 0, w, height))
+        pygame.draw.line(self.screen, C["panel_line"], (0, height - 1), (w, height - 1))
+        self.renderer._box(self.screen, pygame.Rect(12, 9, 34, 34), False)
+        draw_text(self.screen, config.WINDOW_TITLE, (54, height // 2), 20, C["text"], "midleft", bold=True)
+        if self.mode == "play":
+            self.back_button.draw(self.screen, mouse)
+        for rect in (self.minimize_rect, self.maximize_rect, self.close_rect):
+            if rect.collidepoint(mouse):
+                pygame.draw.rect(self.screen, C["close_hover" if rect == self.close_rect else "button_hover"], rect)
+        ink = C["text"]
+        x, y = self.minimize_rect.center
+        pygame.draw.line(self.screen, ink, (x - 7, y), (x + 7, y), 2)
+        x, y = self.maximize_rect.center
+        if window_controls.is_maximized(self.maximized):
+            pygame.draw.lines(self.screen, ink, False, [(x - 3, y - 4), (x - 3, y - 7), (x + 7, y - 7),
+                                                        (x + 7, y + 3), (x + 4, y + 3)], 2)
+            pygame.draw.rect(self.screen, ink, (x - 7, y - 3, 11, 11), 2, border_radius=2)
+        else:
+            pygame.draw.rect(self.screen, ink, (x - 7, y - 7, 14, 14), 2, border_radius=2)
+        x, y = self.close_rect.center
+        pygame.draw.line(self.screen, ink, (x - 6, y - 6), (x + 6, y + 6), 2)
+        pygame.draw.line(self.screen, ink, (x - 6, y + 6), (x + 6, y - 6), 2)
 
     def draw_menu(self):
         w, h = self.size()
+        top = config.HEADER_HEIGHT
         mouse = pygame.mouse.get_pos()
-        draw_text(self.screen, "Sokoban AI Solver", (w // 2, 56), 64, C["text"], "center")
-        draw_text(self.screen, "Pick a level to play it yourself or let a search algorithm solve it",
-                  (w // 2, 100), 26, C["text_dim"], "center")
-        column_w, gap = 310, 30
-        x0 = (w - (3 * column_w + 2 * gap)) // 2
+        draw_text(self.screen, "Choose a warehouse", (w // 2, top + 34), 32, C["text"], "center", bold=True)
+        draw_text(self.screen, "Push the crates yourself or let a search algorithm solve it",
+                  (w // 2, top + 68), 16, C["text_dim"], "center")
         tier_colors = {"easy": C["good"], "medium": C["warn"], "hard": C["bad"]}
-        for col, tier in enumerate(config.TIERS):
-            draw_text(self.screen, tier.upper(), (x0 + col * (column_w + gap) + column_w // 2, 130), 30,
-                      tier_colors[tier], "center")
+        for (x, width), tier in zip(self.menu_columns, config.TIERS):
+            draw_text(self.screen, tier.capitalize(), (x, top + 102), 18, tier_colors[tier], "midleft", bold=True)
+            pygame.draw.rect(self.screen, tier_colors[tier], (x, top + 117, width, 3), border_radius=2)
         for button in self.menu_buttons:
-            button.draw(self.screen, mouse)
-        preview_h = max(120, h - 470)
-        preview = pygame.Rect(0, 0, 420, preview_h)
-        preview.midtop = (w // 2, 430)
-        if self.hover_level is not None:
-            self.renderer.draw_preview(self.screen, preview, self.levels[self.hover_level])
-        else:
-            pygame.draw.rect(self.screen, C["panel"], preview, border_radius=10)
-            draw_text(self.screen, "Hover over a level to preview it", preview.center, 24, C["text_dim"], "center")
-        draw_text(self.screen, "Click a level to start   |   Esc to quit", (w // 2, h - 22), 22, C["text_dim"], "center")
-        if self.load_errors:
-            draw_text(self.screen, f"{len(self.load_errors)} level file(s) could not be loaded", (20, h - 22), 20, C["bad"])
+            self.draw_card(button, mouse)
+        draw_text(self.screen, "Click a level to start.  F11 maximizes, Esc quits.", (w // 2, h - 18), 14,
+                  C["text_dim"], "center")
+        if self.load_errors or not self.levels:
+            text = f"{len(self.load_errors)} level file(s) could not be loaded" if self.load_errors \
+                else f"No level files found in {config.LEVELS_DIR}"
+            draw_text(self.screen, text, (w // 2, h - 42), 15, C["bad"], "center")
+
+    def draw_card(self, button, mouse):
+        level = self.levels[button.level_index]
+        rect = button.rect
+        hover = rect.collidepoint(mouse)
+        pygame.draw.rect(self.screen, C["button_hover" if hover else "panel"], rect, border_radius=12)
+        pygame.draw.rect(self.screen, C["accent" if hover else "panel_line"], rect, 2 if hover else 1,
+                         border_radius=12)
+        thumb = pygame.Rect(rect.x + 8, rect.y + 6, min(110, rect.width // 3), rect.height - 12)
+        self.renderer.draw_preview(self.screen, thumb, level)
+        x = thumb.right + 14
+        draw_text(self.screen, button.label, (x, rect.centery - 11), 18, C["text"], "midleft", bold=True)
+        boxes = level.num_boxes
+        draw_text(self.screen, f"{boxes} box{'es' if boxes != 1 else ''}, {level.rows}x{level.cols}",
+                  (x, rect.centery + 13), 14, C["text_dim"], "midleft")
 
     def draw_play(self):
         board = self.board_rect()
         state, facing = self.displayed_state()
         dead = self.dead_cache.get(self.level.name) if self.dead_button.on else None
+        pygame.draw.rect(self.screen, C["header"], board, border_radius=16)
         self.renderer.draw_board(self.screen, board, self.level, state, dead, facing)
         if self.is_complete() and not self.searching:
             if self.view_mode == "ai" and self.record is not None:
@@ -482,7 +580,13 @@ class GameWindow:
                                           f"{self.record.solution_pushes} pushes")
             else:
                 self.renderer.draw_banner(self.screen, board, "Level complete!",
-                                          f"{self.moves} moves, {self.pushes} pushes  -  press N for the next level")
+                                          f"{self.moves} moves, {self.pushes} pushes. Press N for the next level.")
+        mouse = pygame.mouse.get_pos()
+        self.board_buttons[0].enabled = self.view_mode == "manual" and bool(self.history)
+        for button in self.board_buttons:
+            button.draw(self.screen, mouse)
+        draw_text(self.screen, "Arrows/WASD move, U undo, R restart, N/P level, Space play, Enter solve, H dead squares",
+                  (board.centerx, board.bottom + 66), 12, C["text_dim"], "center")
         self.draw_panel()
 
     def draw_panel(self):
@@ -490,44 +594,37 @@ class GameWindow:
         mouse = pygame.mouse.get_pos()
         pygame.draw.rect(self.screen, C["panel"], panel)
         pygame.draw.line(self.screen, C["panel_line"], panel.topleft, panel.bottomleft, 2)
-        x = panel.x + 18
-        draw_text(self.screen, f"Level {self.level_index + 1}  -  {self.level.tier.capitalize()}", (x, 16), 36)
-        draw_text(self.screen, f"{self.level.num_boxes} box(es)  |  {self.level.rows}x{self.level.cols} grid",
-                  (x, 52), 22, C["text_dim"])
+        x, y = panel.x + 18, panel.y
+        draw_text(self.screen, f"Level {self.level_index + 1}", (x, y + 8), 24, bold=True)
+        draw_text(self.screen, f"{self.level.tier.capitalize()}, {self.level.num_boxes} box(es), "
+                  f"{self.level.rows}x{self.level.cols}", (panel.right - 18, y + 26), 14, C["text_dim"], "midright")
         if self.view_mode == "manual":
-            draw_text(self.screen, f"Moves {self.moves}    Pushes {self.pushes}", (x, 80), 24)
+            draw_text(self.screen, f"Moves {self.moves}     Pushes {self.pushes}", (x, y + 48), 17, C["accent"],
+                      bold=True)
         else:
-            draw_text(self.screen, f"Replay step {self.step_index} / {max(len(self.timeline) - 1, 0)}", (x, 80), 24,
-                      C["accent"])
+            draw_text(self.screen, f"Replay step {self.step_index} / {max(len(self.timeline) - 1, 0)}", (x, y + 48),
+                      17, C["accent"], bold=True)
 
         self.solve_button.label = "Cancel search" if self.searching else "Solve with AI"
-        for widget in (self.algorithm_selector, self.heuristic_selector, self.deadlock_button, self.dead_button,
-                       self.solve_button):
-            widget.draw(self.screen, mouse)
-
-        self.draw_stats(x, 288)
-
         self.play_button.label = "Pause" if self.playing else "Play"
         for button in self.playback_buttons:
             button.enabled = self.has_timeline()
-            button.draw(self.screen, mouse)
         self.speed_selector.enabled = self.has_timeline()
-        self.speed_selector.draw(self.screen, mouse)
-        bar = pygame.Rect(x, 598, panel.width - 36, 8)
-        pygame.draw.rect(self.screen, C["button_off"], bar, border_radius=4)
+        for widget in [self.algorithm_selector, self.heuristic_selector, self.deadlock_button, self.dead_button,
+                       self.solve_button, self.speed_selector] + self.playback_buttons:
+            widget.draw(self.screen, mouse)
+
+        bar = pygame.Rect(x, y + 323, panel.width - 36, 6)
+        pygame.draw.rect(self.screen, C["button_off"], bar, border_radius=3)
         if self.has_timeline() and len(self.timeline) > 1:
             fill = bar.copy()
             fill.width = int(bar.width * self.step_index / (len(self.timeline) - 1))
-            pygame.draw.rect(self.screen, C["accent"], fill, border_radius=4)
+            pygame.draw.rect(self.screen, C["accent"], fill, border_radius=3)
 
+        pygame.draw.rect(self.screen, C["bg"], (x - 6, y + 338, panel.width - 24, 180), border_radius=12)
+        self.draw_stats(x + 6, y + 346)
         if self.message:
-            self.draw_wrapped(self.message, x, 616, panel.width - 36, 20, self.message_color)
-        hints = ["Arrows/WASD move  R reset  U undo  N/P level",
-                 "Space play  ,/. step  Enter solve  H dead  Esc menu"]
-        y = panel.bottom - 24 - 20 * (len(hints) - 1)
-        for line in hints:
-            draw_text(self.screen, line, (x, y), 18, C["text_dim"])
-            y += 20
+            self.draw_wrapped(self.message, x, y + 524, panel.width - 36, 18, self.message_color)
 
     # Lines of statistics for the last search.
     def draw_stats(self, x, y):
@@ -552,29 +649,29 @@ class GameWindow:
             if r.solved:
                 lines.append(("Solution", f"{r.solution_moves} moves, {r.solution_pushes} pushes", C["text"]))
                 lines.append(("Path cost", f"{r.solution_cost}", C["text"]))
-        draw_text(self.screen, "Last search", (x, y - 4), 24, C["accent"])
-        y += 22
+        draw_text(self.screen, "Last search", (x, y - 2), 15, C["text"], bold=True)
+        y += 20
         for label, value, color in lines:
-            draw_text(self.screen, label, (x, y), 22, C["text_dim"])
-            draw_text(self.screen, value, (x + 150, y), 22, color)
-            y += 22
+            draw_text(self.screen, label, (x, y), 14, C["text_dim"])
+            draw_text(self.screen, value, (x + 130, y), 14, color)
+            y += 18
 
     # Draws text that is wrapped to a maximum pixel width.
     def draw_wrapped(self, text, x, y, width, line_height, color):
         from gui.widgets import get_font
 
         words, line = text.split(), ""
-        font = get_font(20)
+        font = get_font(14)
         for word in words:
             trial = f"{line} {word}".strip()
             if font.size(trial)[0] > width and line:
-                draw_text(self.screen, line, (x, y), 20, color)
+                draw_text(self.screen, line, (x, y), 14, color)
                 y += line_height
                 line = word
             else:
                 line = trial
         if line:
-            draw_text(self.screen, line, (x, y), 20, color)
+            draw_text(self.screen, line, (x, y), 14, color)
 
     # ---------- main loop ----------
 

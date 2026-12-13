@@ -131,7 +131,7 @@ def load_level(name_or_path: str) -> Level:
     path = name_or_path
     if not os.path.isfile(path):
         path = os.path.join(config.LEVELS_DIR, name_or_path)
-        if not path.endswith(".txt"):
+        if not os.path.isfile(path) and not path.endswith(".txt"):
             path += ".txt"
     if not os.path.isfile(path):
         raise LevelError(f"level not found: {name_or_path}")
@@ -147,9 +147,9 @@ def list_levels() -> List[LevelInfo]:
     order = {t: i for i, t in enumerate(config.TIERS)}
     infos = []
     for file_name in os.listdir(config.LEVELS_DIR):
-        if not file_name.endswith(".txt"):
+        name, extension = os.path.splitext(file_name)
+        if file_name.startswith(".") or extension.lower() not in ("", ".txt"):
             continue
-        name = os.path.splitext(file_name)[0]
         infos.append(LevelInfo(name, tier_from_name(name), os.path.join(config.LEVELS_DIR, file_name)))
     infos.sort(key=lambda i: (order.get(i.tier, len(order)), i.name))
     return infos

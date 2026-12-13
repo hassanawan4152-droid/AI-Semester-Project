@@ -11,50 +11,66 @@ class Renderer:
     # Works out the tile size and the top-left corner so the level is centred inside the given rectangle.
     @staticmethod
     def layout(rect, level):
-        tile = max(8, min(config.MAX_TILE, (rect.width - 40) // level.cols, (rect.height - 40) // level.rows))
+        tile = max(8, min(config.MAX_TILE, (rect.width - 36) // level.cols, (rect.height - 36) // level.rows))
         width, height = tile * level.cols, tile * level.rows
         origin = (rect.x + (rect.width - width) // 2, rect.y + (rect.height - height) // 2)
         return tile, origin
 
-    # Draws one wall tile with a light top edge and a dark bottom edge.
+    # Draws one wall tile as two rows of bricks with a light top edge.
     def _wall(self, surface, rect):
-        pygame.draw.rect(surface, C["wall"], rect)
-        edge = max(2, rect.width // 10)
-        pygame.draw.rect(surface, C["wall_light"], (rect.x, rect.y, rect.width, edge))
-        pygame.draw.rect(surface, C["wall_dark"], (rect.x, rect.bottom - edge, rect.width, edge))
-        pygame.draw.rect(surface, C["wall_dark"], rect, 1)
+        pygame.draw.rect(surface, C["wall_dark"], rect)
+        block = rect.inflate(-2, -2)
+        pygame.draw.rect(surface, C["wall"], block, border_radius=max(2, rect.width // 10))
+        pygame.draw.line(surface, C["wall_light"], (block.x + 3, block.y + 1), (block.right - 4, block.y + 1), 2)
+        mortar = max(1, rect.width // 24)
+        pygame.draw.line(surface, C["wall_dark"], (block.x, rect.centery), (block.right - 1, rect.centery), mortar)
+        pygame.draw.line(surface, C["wall_dark"], (rect.centerx, block.y), (rect.centerx, rect.centery), mortar)
+        quarter = rect.x + rect.width // 4
+        pygame.draw.line(surface, C["wall_dark"], (quarter, rect.centery), (quarter, block.bottom - 1), mortar)
 
-    # Draws a goal marker as a small diamond.
+    # Draws a goal marker as a ring with a dot.
     def _goal(self, surface, rect):
-        cx, cy = rect.center
-        size = rect.width // 5
-        pygame.draw.polygon(surface, C["goal"], [(cx, cy - size), (cx + size, cy), (cx, cy + size), (cx - size, cy)])
+        pygame.draw.circle(surface, C["goal"], rect.center, max(3, rect.width // 4), max(2, rect.width // 18))
+        pygame.draw.circle(surface, C["goal"], rect.center, max(2, rect.width // 11))
 
-    # Draws a box, green when it already sits on a goal.
+    # Draws a wooden crate, green with a tick when it already sits on a goal.
     def _box(self, surface, rect, done):
         main = C["box_done"] if done else C["box"]
         dark = C["box_done_dark"] if done else C["box_dark"]
-        light = (140, 225, 170) if done else C["box_light"]
-        inner = rect.inflate(-rect.width // 6, -rect.height // 6)
-        pygame.draw.rect(surface, dark, inner, border_radius=4)
-        face = inner.inflate(-inner.width // 8, -inner.height // 8)
-        pygame.draw.rect(surface, main, face, border_radius=3)
+        light = (148, 232, 184) if done else C["box_light"]
+        radius = max(2, rect.width // 10)
+        outer = rect.inflate(-max(2, rect.width // 8), -max(2, rect.width // 8))
+        pygame.draw.rect(surface, (20, 24, 36), outer.move(0, max(2, rect.width // 18)), border_radius=radius)
+        pygame.draw.rect(surface, dark, outer, border_radius=radius)
+        frame = outer.inflate(-4, -4)
+        pygame.draw.rect(surface, main, frame, border_radius=radius)
+        face = frame.inflate(-frame.width // 4, -frame.height // 4)
         width = max(2, rect.width // 14)
-        pygame.draw.line(surface, dark, face.topleft, face.bottomright, width)
-        pygame.draw.line(surface, dark, face.topright, face.bottomleft, width)
-        pygame.draw.rect(surface, light, face, max(1, width // 2), border_radius=3)
+        pygame.draw.rect(surface, dark, face, max(1, width // 2))
+        if done:
+            points = [(face.x + face.width * 0.2, face.centery), (face.x + face.width * 0.43, face.y + face.height * 0.72),
+                      (face.x + face.width * 0.82, face.y + face.height * 0.28)]
+            pygame.draw.lines(surface, (255, 255, 255), False, points, width + 1)
+        else:
+            pygame.draw.line(surface, dark, face.bottomleft, face.topright, width)
+        pygame.draw.line(surface, light, (frame.x + radius, frame.y + 1), (frame.right - radius, frame.y + 1), 2)
 
-    # Draws the player as a circle with two eyes that look in the last move direction.
+    # Draws the worker: round face, yellow hard hat and eyes that look in the last move direction.
     def _player(self, surface, rect, facing):
         cx, cy = rect.center
-        radius = int(rect.width * 0.33)
-        pygame.draw.circle(surface, C["player_dark"], (cx, cy + 2), radius)
+        radius = max(3, int(rect.width * 0.34))
+        pygame.draw.circle(surface, (20, 24, 36), (cx, cy + max(2, radius // 6)), radius)
         pygame.draw.circle(surface, C["player"], (cx, cy), radius)
+        pygame.draw.circle(surface, C["goal"], (cx, cy - radius // 5), int(radius * 0.82),
+                           draw_top_left=True, draw_top_right=True)
+        brim = pygame.Rect(0, 0, int(radius * 2.05), max(2, radius // 5))
+        brim.center = (cx, cy - radius // 5)
+        pygame.draw.rect(surface, C["goal"], brim, border_radius=brim.height // 2)
         dr, dc = config.DIRECTIONS.get(facing, (1, 0))
-        eye = max(2, radius // 4)
+        eye = max(2, radius // 5)
         for side in (-1, 1):
-            ex = cx + dc * radius // 3 + (side * radius // 3 if dc == 0 else 0)
-            ey = cy + dr * radius // 3 + (side * radius // 3 if dr == 0 else 0)
+            ex = cx + side * radius // 3 + dc * radius // 5
+            ey = cy + radius // 4 + dr * radius // 6
             pygame.draw.circle(surface, (255, 255, 255), (ex, ey), eye + 1)
             pygame.draw.circle(surface, (20, 24, 40), (ex + dc, ey + dr), max(1, eye - 1))
 
@@ -83,12 +99,24 @@ class Renderer:
         player_rect = pygame.Rect(ox + state.player[1] * tile, oy + state.player[0] * tile, tile, tile)
         self._player(surface, player_rect, facing)
 
-    # Small version of a level for the menu preview.
+    # Tiny flat drawing of a level for the menu cards.
     def draw_preview(self, surface, rect, level):
-        from problem import State
+        tile = max(2, min(rect.width // level.cols, rect.height // level.rows))
+        ox = rect.centerx - tile * level.cols // 2
+        oy = rect.centery - tile * level.rows // 2
 
-        pygame.draw.rect(surface, C["panel"], rect, border_radius=10)
-        self.draw_board(surface, rect, level, State(level.player, level.boxes))
+        def cell(pos):
+            return pygame.Rect(ox + pos[1] * tile, oy + pos[0] * tile, tile, tile)
+
+        for pos in level.floor:
+            pygame.draw.rect(surface, C["floor_a"], cell(pos))
+        for pos in level.walls:
+            pygame.draw.rect(surface, C["wall"], cell(pos))
+        for pos in level.goals:
+            pygame.draw.circle(surface, C["goal"], cell(pos).center, max(1, tile // 3))
+        for pos in level.boxes:
+            pygame.draw.rect(surface, C["box_done" if pos in level.goals else "box"], cell(pos).inflate(-1, -1))
+        pygame.draw.circle(surface, C["player"], cell(level.player).center, max(2, tile // 2))
 
     # Message strip at the bottom of the board area, the board itself stays visible.
     def draw_banner(self, surface, rect, title, subtitle=""):
@@ -98,6 +126,6 @@ class Renderer:
         pygame.draw.rect(shade, (14, 16, 26, 225), shade.get_rect(), border_radius=14)
         surface.blit(shade, strip.topleft)
         pygame.draw.rect(surface, C["good"], strip, 2, border_radius=14)
-        draw_text(surface, title, (strip.centerx, strip.y + 30), 44, C["good"], "center")
+        draw_text(surface, title, (strip.centerx, strip.y + 30), 30, C["good"], "center", bold=True)
         if subtitle:
-            draw_text(surface, subtitle, (strip.centerx, strip.y + 66), 24, C["text"], "center")
+            draw_text(surface, subtitle, (strip.centerx, strip.y + 66), 16, C["text"], "center")
