@@ -1,41 +1,50 @@
-from search.base import SearchBudget, SearchResult
 import heapq
+import itertools
+import math
+
+import config
+from search.base import Node, SearchBudget, SearchResult, ensure_budget
 
 
 # Greedy best-first search: expands the node with the lowest heuristic value h(n) only.
 def gbfs_search(problem, heuristic=None, deadlock=None, budget: SearchBudget = None) -> SearchResult:
-    # TODO: implement GBFS here, heuristic(state) returns the estimate for a state.
-    initial_st=problem.initial_state
+    budget = ensure_budget(budget)
+    h = heuristic if heuristic is not None else (lambda state: 0)
 
-    priority_queue=[]
+    start = Node(problem.initial_state)
+    if problem.is_goal(start.state):
+        return SearchResult.success(start, 0, 0, 1)
 
-    heapq.heappush(priority_queue,(heuristic(initial_st),initial_st))
+    counter = itertools.count()
+    frontier = [(h(start.state), next(counter), start)]
+    visited = {start.state}
+    expanded = 0
+    generated = 0
+    max_frontier = 1
 
-    visit=set()
+    while frontier:
+        status = budget.exceeded(expanded)
+        if status:
+            return SearchResult.failure(status, expanded, generated, max_frontier)
 
-    while priority_queue:
-        heur,curr=heapq.heappop(priority_queue)
+        _, _, node = heapq.heappop(frontier)
+        expanded += 1
 
-
-        if curr not in visit:
-            visit.add(curr)
-        else:
-            continue
-
-        if problem.is_goal(curr):
-            return curr
-
-        for n in problem.get_neighbors(curr):
-            if n in visit:
+        for action, next_state, cost in problem.successors(node.state):
+            if next_state in visited:
                 continue
-
-            if deadlock and deadlock(n):
+            if deadlock is not None and problem.is_push(node.state, action) and deadlock(next_state):
                 continue
+            value = h(next_state)
+            if value == math.inf:
+                continue
+            visited.add(next_state)
+            generated += 1
+            child = node.child(next_state, action, cost)
+            if problem.is_goal(next_state):
+                return SearchResult.success(child, expanded, generated, max_frontier)
+            heapq.heappush(frontier, (value, next(counter), child))
 
-            heapq.heappush(priority_queue,(heuristic(n),n))
+        max_frontier = max(max_frontier, len(frontier))
 
-    return None
-
-
-
-    raise NotImplementedError("GBFS is not implemented yet")
+    return SearchResult.failure(config.STATUS_NO_SOLUTION, expanded, generated, max_frontier)
