@@ -1,50 +1,45 @@
-from search.base import SearchBudget, SearchResult
-from collections import deque
 import heapq
+import itertools
+
+import config
+from search.base import Node, SearchBudget, SearchResult, ensure_budget
+
 
 # Uniform-cost search: expands the node with the lowest path cost g(n) using a priority queue.
 def ucs_search(problem, heuristic=None, deadlock=None, budget: SearchBudget = None) -> SearchResult:
-    # TODO: implement UCS here, use problem.step_cost() for the cost of each move.
-    visited=set()
-    dq=deque()
-    frontier = []
-    
-    path_cost = {}
-    p = {}
+    budget = ensure_budget(budget)
+    start = Node(problem.initial_state)
 
-    initial_st = problem.initial_state
-
-    path_cost[initial_st] = 0
-
-    heapq.heappush(frontier, (0, initial_st))
+    counter = itertools.count()
+    frontier = [(0, next(counter), start)]
+    best_g = {start.state: 0}
+    expanded = 0
+    generated = 0
+    max_frontier = 1
 
     while frontier:
-        cost, curr_state = heapq.heappop(frontier)
-        if cost > path_cost[curr_state]:
+        g, _, node = heapq.heappop(frontier)
+
+        if g > best_g[node.state]:
             continue
 
-        if curr_state in visited:
-            continue
+        if problem.is_goal(node.state):
+            return SearchResult.success(node, expanded, generated, max_frontier)
 
-        visited.add(curr_state)
+        status = budget.exceeded(expanded)
+        if status:
+            return SearchResult.failure(status, expanded, generated, max_frontier)
+        expanded += 1
 
-        if problem.is_goal(curr_state):
-            return curr_state
-
-        for next_state in problem.get_successors(curr_state):
-
-            if next_state in visited:
+        for action, next_state, cost in problem.successors(node.state):
+            if deadlock is not None and problem.is_push(node.state, action) and deadlock(next_state):
                 continue
-            new_cost = cost + 1
+            new_g = g + cost
+            if new_g < best_g.get(next_state, float("inf")):
+                best_g[next_state] = new_g
+                generated += 1
+                heapq.heappush(frontier, (new_g, next(counter), node.child(next_state, action, cost)))
 
-            if next not in path_cost or new_cost < path_cost[next_state]:
+        max_frontier = max(max_frontier, len(frontier))
 
-                path_cost[next] = new_cost
-                p[next] = curr_state
-
-                heapq.heappush(frontier,(new_cost, next))
-
-    return None
-
-
-    raise NotImplementedError("UCS is not implemented yet")
+    return SearchResult.failure(config.STATUS_NO_SOLUTION, expanded, generated, max_frontier)
