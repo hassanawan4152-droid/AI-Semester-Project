@@ -1,26 +1,42 @@
-from search.base import SearchBudget, SearchResult
-import queue
 from collections import deque
+
+import config
+from search.base import Node, SearchBudget, SearchResult, ensure_budget
+
 
 # Breadth-first search: expands the shallowest node first using a FIFO queue.
 def bfs_search(problem, heuristic=None, deadlock=None, budget: SearchBudget = None) -> SearchResult:
-    # TODO: implement BFS here (heuristic is unused, deadlock may be None).
-    player_pos=[]
-    q=deque()
-    initial_st=problem.initial_state
+    budget = ensure_budget(budget)
+    start = Node(problem.initial_state)
+    if problem.is_goal(start.state):
+        return SearchResult.success(start, 0, 0, 1)
 
-    visited=set()
-    q.push(initial_st)
-    visited.add(initial_st)
+    queue = deque([start])
+    visited = {start.state}
+    expanded = 0
+    generated = 0
+    max_frontier = 1
 
-    while not q.empty():
-        curr_state=q.popleft()
-        if problem.is_goal(curr_state):
-            return curr_state
+    while queue:
+        status = budget.exceeded(expanded)
+        if status:
+            return SearchResult.failure(status, expanded, generated, max_frontier)
 
-        for next in problem.successor(curr_state):
-            if next not in visited[curr_state]:
-                visited.add(next)
-                q.append(next)
+        node = queue.popleft()
+        expanded += 1
 
-    raise NotImplementedError("BFS is not implemented yet")
+        for action, next_state, cost in problem.successors(node.state):
+            if next_state in visited:
+                continue
+            if deadlock is not None and problem.is_push(node.state, action) and deadlock(next_state):
+                continue
+            visited.add(next_state)
+            generated += 1
+            child = node.child(next_state, action, cost)
+            if problem.is_goal(next_state):
+                return SearchResult.success(child, expanded, generated, max_frontier)
+            queue.append(child)
+
+        max_frontier = max(max_frontier, len(queue))
+
+    return SearchResult.failure(config.STATUS_NO_SOLUTION, expanded, generated, max_frontier)
